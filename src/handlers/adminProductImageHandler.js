@@ -6,11 +6,16 @@ const { env } = require("../config/env");
 const { productImageParams } = require("../config/productImageParams");
 const {
   createProductImage,
+  getProductImageById,
   deleteProductImageById
 } = require("../models/productImageModel");
 const { parseMultipartForm, withStatusError } = require("../lib/multipart");
 const { processProductImage } = require("../lib/imageProcessing");
-const { uploadBuffer, toPublicUrl } = require("../lib/storageClient");
+const {
+  deleteObject,
+  uploadBuffer,
+  toPublicUrl
+} = require("../lib/storageClient");
 
 let watermarkSvgPromise;
 
@@ -23,7 +28,7 @@ function getWatermarkSvgBuffer() {
 }
 
 function methodNotAllowed(res) {
-  res.set("Allow", "POST");
+  res.set("Allow", "POST, DELETE");
   return res.status(405).json({ error: "Method not allowed" });
 }
 
@@ -162,6 +167,148 @@ function readImageMetadataFields(fields) {
   };
 }
 
+function readRequiredImageId(req) {
+  if (!req || !req.query || typeof req.query !== "object") {
+    throw withStatusError("imageId query parameter is required", 400);
+  }
+
+  const raw =
+    typeof req.query.imageId === "string"
+      ? req.query.imageId
+      : typeof req.query.id === "string"
+        ? req.query.id
+        : "";
+  const normalized = raw.trim();
+
+  if (!normalized) {
+    throw withStatusError("imageId query parameter is required", 400);
+  }
+
+  return normalized;
+}
+
+function mapProductImageResponse(productImage) {
+  return {
+    id:
+      productImage.id === null || productImage.id === undefined
+        ? null
+        : String(productImage.id),
+    product_id: productImage.product_id,
+    path: productImage.path,
+    original_path: productImage.original_path || null,
+    thumbnail_path: productImage.thumbnail_path || null,
+    alt: productImage.alt || null,
+    sort_order:
+      productImage.sort_order === null || productImage.sort_order === undefined
+        ? null
+        : Number(productImage.sort_order)
+  };
+}
+
+function parseWatermarkedObjectPath(objectPath) {
+  const normalizedPath = String(objectPath || "").trim().replace(/^\/+/, "");
+  if (!normalizedPath) {
+    return null;
+  }
+
+  const slashIndex = normalizedPath.lastIndexOf("/");
+  const folderPrefix =
+    slashIndex >= 0 ? normalizedPath.slice(0, slashIndex + 1) : "";
+  const fileName =
+    slashIndex >= 0 ? normalizedPath.slice(slashIndex + 1) : normalizedPath;
+  const match = fileName.match(/^(.*)-watermarked\.([a-z0-9]+)$/i);
+
+  if (!match) {
+    return null;
+  }
+
+  return {
+    stemPath: `${folderPrefix}${match[1]}`,
+    processedExt: String(match[2] || "").toLowerCase()
+  };
+}
+
+function deriveLegacyThumbnailPath(productImage) {
+  if (productImage.thumbnail_path) {
+    return productImage.thumbnail_path;
+  }
+
+  const parsed = parseWatermarkedObjectPath(productImage.path);
+  if (!parsed) {
+    return null;
+  }
+
+  return `${parsed.stemPath}-thumbnail.${parsed.processedExt}`;
+}
+
+function deriveLegacyOriginalPathCandidates(productImage) {
+  if (productImage.original_path) {
+    return [productImage.original_path];
+  }
+
+  const parsed = parseWatermarkedObjectPath(productImage.path);
+  if (!parsed) {
+    return [];
+  }
+
+  const extensionCandidates = Array.from(
+    new Set([
+      parsed.processedExt,
+      "jpg",
+      "jpeg",
+      "png",
+      "webp",
+      "avif",
+      "gif",
+      "bmp",
+      "tif",
+      "tiff",
+      "heic",
+      "heif",
+      "svg"
+    ].filter(Boolean))
+  );
+
+  return extensionCandidates.map(
+    (extension) => `${parsed.stemPath}.${extension}`
+  );
+}
+
+async function deleteProductImageObjects(productImage) {
+  const targets = [
+    {
+      bucketName: env.productsPublicBucket,
+      objectPath: productImage.path
+    },
+    {
+      bucketName: env.productsThumbnailBucket,
+      objectPath: deriveLegacyThumbnailPath(productImage)
+    },
+    ...deriveLegacyOriginalPathCandidates(productImage).map((objectPath) => ({
+      bucketName: env.productsPrivateBucket,
+      objectPath
+    }))
+  ].filter((target) => target.objectPath);
+
+  const uniqueTargets = Array.from(
+    new Map(
+      targets.map((target) => [
+        `${target.bucketName}:${target.objectPath}`,
+        target
+      ])
+    ).values()
+  );
+
+  await Promise.all(
+    uniqueTargets.map((target) =>
+      deleteObject({
+        bucketName: target.bucketName,
+        objectPath: target.objectPath
+      })
+    )
+  );
+}
+
 function buildResponseBody({
   productId,
   original,
@@ -213,7 +360,30 @@ function createAdminProductImageHandler({ getPool }) {
 
     try {
       if (req.method !== "POST") {
-        return methodNotAllowed(res);
+        if (req.method !== "DELETE") {
+          return methodNotAllowed(res);
+        }
+
+        const imageId = readRequiredImageId(req);
+        const productImage = await getProductImageById(getPool(), imageId);
+
+        if (!productImage) {
+          return res.status(404).json({
+            error: "Product image not found"
+          });
+        }
+
+        await deleteProductImageObjects(productImage);
+        const deletedProductImage = await deleteProductImageById(
+          getPool(),
+          imageId
+        );
+
+        return res.status(200).json({
+          product_image: mapProductImageResponse(
+            deletedProductImage || productImage
+          )
+        });
       }
 
       const multipart = await parseMultipartForm(req, {
@@ -249,19 +419,15 @@ function createAdminProductImageHandler({ getPool }) {
       const productImageRecord = await createProductImage(getPool(), {
         productId,
         path: objectPaths.watermarkedPath,
+        originalPath: objectPaths.originalPath,
+        thumbnailPath: objectPaths.thumbnailPath,
         alt: imageMetadata.alt,
         sortOrder: imageMetadata.sortOrder
       });
       if (!productImageRecord.inserted) {
         return res.status(409).json({
           error: "Duplicate product image path already exists",
-          product_image: {
-            id: productImageRecord.row.id,
-            product_id: productImageRecord.row.product_id,
-            path: productImageRecord.row.path,
-            alt: productImageRecord.row.alt,
-            sort_order: productImageRecord.row.sort_order
-          }
+          product_image: mapProductImageResponse(productImageRecord.row)
         });
       }
       createdProductImageId = productImageRecord.row.id;
@@ -334,11 +500,7 @@ function createAdminProductImageHandler({ getPool }) {
           )
         },
         productImage: {
-          id: productImageRecord.row.id,
-          product_id: productImageRecord.row.product_id,
-          path: productImageRecord.row.path,
-          alt: productImageRecord.row.alt,
-          sort_order: productImageRecord.row.sort_order,
+          ...mapProductImageResponse(productImageRecord.row),
           inserted: productImageRecord.inserted
         }
       });

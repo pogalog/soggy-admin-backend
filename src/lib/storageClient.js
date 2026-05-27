@@ -32,6 +32,32 @@ async function uploadBuffer({
   });
 }
 
+async function deleteObject({ bucketName, objectPath, ignoreNotFound = true }) {
+  const bucket = getStorageClient().bucket(bucketName);
+  const file = bucket.file(objectPath);
+
+  try {
+    await file.delete();
+    return {
+      deleted: true,
+      notFound: false
+    };
+  } catch (error) {
+    if (
+      ignoreNotFound &&
+      error &&
+      (error.code === 404 || Number(error.code) === 404)
+    ) {
+      return {
+        deleted: false,
+        notFound: true
+      };
+    }
+
+    throw error;
+  }
+}
+
 function toPublicUrl(bucketName, objectPath) {
   const escapedPath = String(objectPath)
     .split("/")
@@ -41,6 +67,7 @@ function toPublicUrl(bucketName, objectPath) {
 }
 
 module.exports = {
+  deleteObject,
   uploadBuffer,
   toPublicUrl
 };

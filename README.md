@@ -12,6 +12,8 @@ Node.js HTTP service for admin workflows on Cloud Run.
 - `POST /admin/products`
 - `DELETE /admin/products`
 - `POST /admin/markets`
+- `GET /admin/work-queue`
+- `POST /admin/work-queue`
 - `POST /admin/products/image`
 
 ## `GET /healthz`
@@ -30,6 +32,31 @@ Example response:
   "service": "soggy-admin-backend"
 }
 ```
+
+## `/admin/work-queue`
+
+Admin API for creator availability, calendar reads, queue reads, and work item status updates.
+
+GET views:
+
+- `GET /admin/work-queue?view=overview`
+- `GET /admin/work-queue?view=creators&include_inactive=true`
+- `GET /admin/work-queue?view=settings`
+- `GET /admin/work-queue?view=availability&creator_id=crt_default`
+- `GET /admin/work-queue?view=overrides&creator_id=crt_default&start_date=2026-05-01&end_date=2026-05-31`
+- `GET /admin/work-queue?view=calendar&creator_id=crt_default&start_date=2026-05-01&end_date=2026-05-31`
+- `GET /admin/work-queue?view=queue&creator_id=crt_default&include_completed=false`
+
+POST actions:
+
+- `upsert_creator`
+- `update_settings`
+- `replace_weekly_availability`
+- `upsert_day_override`
+- `delete_day_override`
+- `update_work_item`
+
+When `update_work_item` marks the final active work item for an order as `completed`, the backend rolls the order to `status = 'created'`.
 
 ## `GET /admin/commissions`
 
@@ -188,6 +215,17 @@ Response (`200`):
       "image_urls": [
         "https://cdn.example.com/leggy_frog/leggy-frog-watermarked.jpg"
       ],
+      "product_images": [
+        {
+          "id": "12",
+          "product_id": "leggy_frog",
+          "path": "leggy_frog/leggy-frog-20260305-150102123-watermarked.jpg",
+          "original_path": "leggy_frog/leggy-frog-20260305-150102123.jpg",
+          "thumbnail_path": "leggy_frog/leggy-frog-20260305-150102123-thumbnail.jpg",
+          "alt": null,
+          "sort_order": 0
+        }
+      ],
       "created_at": "2026-03-05T15:01:02.123Z",
       "updated_at": "2026-03-05T15:01:02.123Z"
     }
@@ -243,6 +281,7 @@ Example response:
     "width": 4,
     "height": 3.25,
     "image_urls": [],
+    "product_images": [],
     "created_at": "2026-03-05T15:01:02.123Z",
     "updated_at": "2026-03-05T15:01:02.123Z"
   }
@@ -269,16 +308,24 @@ Example:
 curl -X DELETE "http://localhost:8080/admin/products?productId=leggy_frog"
 ```
 
-## `POST /admin/markets`
+## `/admin/markets`
 
-Creates or updates a market row using the public `markets` table columns:
-`street_address`, `city`, `state`, `start_time`, `end_time`, `title`,
-`description`, and `link`.
+Manages rows in the public `markets` table by the stable spreadsheet/admin key
+`market_id`.
+
+Methods:
+
+- `GET /admin/markets`: list all markets ordered by `start_time`
+- `GET /admin/markets?market_id=:id`: fetch one market
+- `POST /admin/markets`: create or update a market by `market_id`
+- `PUT /admin/markets`: create or update a market by `market_id`
+- `DELETE /admin/markets?market_id=:id`: delete one market
 
 Request body (`application/json`):
 
 ```json
 {
+  "market_id": "soggy_spring_craft_market_20260516t140000z",
   "title": "Soggy Spring Craft Market",
   "street_address": "123 River Rd",
   "city": "Richmond",
@@ -292,33 +339,35 @@ Request body (`application/json`):
 
 Notes:
 
-- `title`, `street_address`, `city`, `state`, and `start_time` are required
+- `market_id`, `title`, `street_address`, `city`, `state`, and `start_time` are required
 - `end_time`, `description`, and `link` may be `null`
 - `start_time` and `end_time` must be ISO 8601 timestamps with a timezone offset
 - `end_time` must be greater than or equal to `start_time` when provided
-- `camelCase` aliases are also accepted for `streetAddress`, `startTime`, and `endTime`
-- Past events are not inserted or updated
+- `camelCase` aliases are accepted for `marketId`, `streetAddress`, `startTime`, and `endTime`
+- `id` is also accepted as an alias for `market_id`
+- Past events may be created, edited, or deleted
 
 Match behavior:
 
-- First tries an exact match on `title + street_address + city + state + start_time`
-- If that fails, it tries a same-day match on `title + street_address + city + state`
-- If no match is found and the event is not in the past, a new row is inserted
-- If multiple rows match ambiguously, the endpoint returns `409`
+- `market_id` is the only insert/update identity
+- Existing rows with the same `market_id` are updated
+- Missing `market_id` rows are inserted
 
 Responses:
 
 - `201` when a new row is created
-- `200` when an existing row is updated, unchanged, or skipped because it is in the past
-- `409` when multiple rows match and the service cannot safely determine which row to update
+- `200` when an existing row is updated or fetched
+- `204` when a row is deleted
+- `404` when a requested row does not exist
 
 Example response:
 
 ```json
 {
   "action": "updated",
-  "matched_on": "same_day_identity",
   "market": {
+    "market_id": "soggy_spring_craft_market_20260516t140000z",
+    "id": "soggy_spring_craft_market_20260516t140000z",
     "street_address": "123 River Rd",
     "city": "Richmond",
     "state": "VA",
@@ -326,7 +375,9 @@ Example response:
     "end_time": "2026-05-16T20:00:00.000Z",
     "title": "Soggy Spring Craft Market",
     "description": "Outdoor booth by the fountain.",
-    "link": "https://example.com/events/soggy-spring-craft-market"
+    "link": "https://example.com/events/soggy-spring-craft-market",
+    "created_at": "2026-05-01T12:00:00.000Z",
+    "updated_at": "2026-05-08T12:00:00.000Z"
   }
 }
 ```
@@ -348,6 +399,7 @@ Form fields:
 
 When image upload succeeds, a `product_images` row is also written using the public image path.
 The `product_images` row is reserved before processing/upload; if later processing/upload fails, the row is rolled back.
+New uploads also persist `original_path` and `thumbnail_path` for later cleanup.
 
 Duplicate prevention:
 
@@ -367,6 +419,22 @@ Object naming convention:
   - `<originalBase>-YYYYMMDD-HHMMSSmmm.<ext>`
   - `<originalBase>-YYYYMMDD-HHMMSSmmm-watermarked.<ext>`
   - `<originalBase>-YYYYMMDD-HHMMSSmmm-thumbnail.<ext>`
+
+## `DELETE /admin/products/image`
+
+Deletes one product image row and removes its objects from GCS.
+
+Required query params:
+
+- `imageId`: the `product_images.id` value to remove
+
+Responses:
+
+- `200` with the deleted `product_image`
+- `404` when no matching image exists
+- `400` when `imageId` is missing
+
+The handler deletes the public watermarked image, the thumbnail, and the original upload. For older rows that predate `original_path` and `thumbnail_path`, it falls back to the legacy naming convention to find the stored objects.
 
 ## Local setup
 

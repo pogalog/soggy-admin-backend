@@ -2,7 +2,9 @@
 
 const ORDER_STATUS_OPTIONS = Object.freeze([
   "pending_payment",
+  "checkout_cancelled",
   "paid",
+  "created",
   "canceled"
 ]);
 

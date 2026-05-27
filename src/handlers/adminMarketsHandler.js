@@ -1,11 +1,35 @@
 "use strict";
 
-const { upsertMarket } = require("../models/marketModel");
+const {
+  deleteMarketById,
+  getMarketById,
+  listMarkets,
+  upsertMarket
+} = require("../models/marketModel");
 
 function withStatusError(message, statusCode) {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+}
+
+function getDatabaseErrorResponse(error) {
+  if (error && error.code === "22001") {
+    return {
+      statusCode: 400,
+      message:
+        "One or more market fields are too long for the database column. Shorten the value and try again."
+    };
+  }
+
+  if (error && error.code === "23514") {
+    return {
+      statusCode: 400,
+      message: "Market data violates a database constraint."
+    };
+  }
+
+  return null;
 }
 
 function ensureJsonContentType(req) {
@@ -59,6 +83,15 @@ function readBodyField(body, snakeCaseName, camelCaseName) {
   }
 
   return undefined;
+}
+
+function readMarketIdField(body) {
+  const value = readBodyField(body, "market_id", "marketId");
+  if (value !== undefined) {
+    return value;
+  }
+
+  return readBodyField(body, "id");
 }
 
 function readRequiredString(value, fieldName) {
@@ -136,6 +169,7 @@ function normalizeUpsertMarketRequest(body) {
   }
 
   const request = {
+    marketId: readRequiredString(readMarketIdField(body), "market_id"),
     title: readRequiredString(readBodyField(body, "title"), "title"),
     streetAddress: readRequiredString(
       readBodyField(body, "street_address", "streetAddress"),
@@ -168,8 +202,25 @@ function normalizeUpsertMarketRequest(body) {
   return request;
 }
 
+function readMarketId(req) {
+  if (!req || !req.query || typeof req.query !== "object") {
+    return "";
+  }
+
+  const raw =
+    typeof req.query.market_id === "string"
+      ? req.query.market_id
+      : typeof req.query.marketId === "string"
+        ? req.query.marketId
+        : typeof req.query.id === "string"
+          ? req.query.id
+          : "";
+
+  return raw.trim();
+}
+
 function methodNotAllowed(res) {
-  res.set("Allow", "POST");
+  res.set("Allow", "GET, POST, PUT, DELETE");
   return res.status(405).json({ error: "Method not allowed" });
 }
 
@@ -183,6 +234,8 @@ function toIsoString(value) {
 
 function mapMarketResponse(market) {
   return {
+    market_id: market.market_id,
+    id: market.market_id,
     street_address: market.street_address,
     city: market.city,
     state: market.state,
@@ -190,37 +243,81 @@ function mapMarketResponse(market) {
     end_time: market.end_time ? toIsoString(market.end_time) : null,
     title: market.title,
     description: market.description,
-    link: market.link
+    link: market.link,
+    created_at: toIsoString(market.created_at),
+    updated_at: toIsoString(market.updated_at)
   };
 }
 
 function createAdminMarketsHandler({ getPool }) {
   return async function adminMarketsHandler(req, res) {
     try {
-      if (req.method !== "POST") {
+      if (
+        req.method !== "GET" &&
+        req.method !== "POST" &&
+        req.method !== "PUT" &&
+        req.method !== "DELETE"
+      ) {
         return methodNotAllowed(res);
+      }
+
+      const pool = getPool();
+
+      if (req.method === "GET") {
+        const marketId = readMarketId(req);
+        if (marketId) {
+          const market = await getMarketById(pool, marketId);
+          if (!market) {
+            return res.status(404).json({ error: "Market not found" });
+          }
+
+          return res.status(200).json({ market: mapMarketResponse(market) });
+        }
+
+        const markets = await listMarkets(pool);
+        return res.status(200).json({
+          markets: markets.map(mapMarketResponse)
+        });
+      }
+
+      if (req.method === "DELETE") {
+        const marketId = readMarketId(req);
+        if (!marketId) {
+          throw withStatusError("market_id query parameter is required", 400);
+        }
+
+        const deletedMarket = await deleteMarketById(pool, marketId);
+        if (!deletedMarket) {
+          return res.status(404).json({ error: "Market not found" });
+        }
+
+        return res.status(204).send();
       }
 
       ensureJsonContentType(req);
       const body = parseJsonBody(req);
       const request = normalizeUpsertMarketRequest(body);
-      const pool = getPool();
       const result = await upsertMarket(pool, request);
 
       return res.status(result.action === "created" ? 201 : 200).json({
         action: result.action,
-        matched_on: result.matchedOn,
         market: mapMarketResponse(result.market)
       });
     } catch (error) {
-      const statusCode = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+      const databaseError = getDatabaseErrorResponse(error);
+      const statusCode = databaseError
+        ? databaseError.statusCode
+        : Number.isInteger(error.statusCode)
+          ? error.statusCode
+          : 500;
       console.error("adminMarketsHandler error", {
         message: error.message,
+        code: error.code,
         statusCode
       });
 
       return res.status(statusCode).json({
-        error: statusCode === 500 ? "Internal server error" : error.message
+        error: statusCode === 500 ? "Internal server error" : databaseError?.message || error.message
       });
     }
   };
