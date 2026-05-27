@@ -4,7 +4,12 @@ const { createApiHandler } = require("./src/handlers/apiHandler");
 const {
   createAdminCommissionsHandler
 } = require("./src/handlers/adminCommissionsHandler");
+const { createAdminAttributesHandler } = require("./src/handlers/adminAttributesHandler");
+const { createAdminCategoriesHandler } = require("./src/handlers/adminCategoriesHandler");
 const { createAdminOrdersHandler } = require("./src/handlers/adminOrdersHandler");
+const {
+  createAdminWorkQueueHandler
+} = require("./src/handlers/adminWorkQueueHandler");
 const {
   createAdminProductSafetyHandler
 } = require("./src/handlers/adminProductSafetyHandler");
@@ -16,18 +21,24 @@ const { createAdminMarketsHandler } = require("./src/handlers/adminMarketsHandle
 const { getPool } = require("./src/db/pool");
 
 const adminCommissionsHandler = createAdminCommissionsHandler({ getPool });
+const adminAttributesHandler = createAdminAttributesHandler({ getPool });
+const adminCategoriesHandler = createAdminCategoriesHandler({ getPool });
 const adminMarketsHandler = createAdminMarketsHandler({ getPool });
 const adminOrdersHandler = createAdminOrdersHandler({ getPool });
+const adminWorkQueueHandler = createAdminWorkQueueHandler({ getPool });
 const adminProductSafetyHandler = createAdminProductSafetyHandler({ getPool });
 const adminProductsHandler = createAdminProductsHandler({ getPool });
 const adminProductImageHandler = createAdminProductImageHandler({ getPool });
 const api = createApiHandler({
+  adminAttributesHandler,
+  adminCategoriesHandler,
   adminCommissionsHandler,
   adminMarketsHandler,
   adminOrdersHandler,
   adminProductSafetyHandler,
   adminProductsHandler,
-  adminProductImageHandler
+  adminProductImageHandler,
+  adminWorkQueueHandler
 });
 
 module.exports = {

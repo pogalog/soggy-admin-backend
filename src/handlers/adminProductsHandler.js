@@ -149,20 +149,92 @@ function normalizeCreateProductRequest(body) {
     throw withStatusError("Request body must be a JSON object", 400);
   }
 
+  function readOptionalString(value) {
+    return typeof value === "string" && value.trim() ? value.trim() : null;
+  }
+
+  function readOptionalBoolean(value, defaultValue) {
+    if (typeof value === "boolean") {
+      return value;
+    }
+    if (value === "true") {
+      return true;
+    }
+    if (value === "false") {
+      return false;
+    }
+    return defaultValue;
+  }
+
+  function readOptionalArray(value, fieldName) {
+    if (value === undefined || value === null) {
+      return [];
+    }
+    if (!Array.isArray(value)) {
+      throw withStatusError(`${fieldName} must be an array`, 400);
+    }
+    return value;
+  }
+
   return {
     id: readRequiredString(body.id, "id"),
+    slug: readOptionalString(body.slug),
     title: readRequiredString(body.title, "title"),
+    subtitle: readOptionalString(body.subtitle),
     description: readRequiredString(body.description, "description"),
-    sellPriceCents: readNonNegativeInteger(
-      body.sell_price_cents,
-      "sell_price_cents"
-    ),
-    daysToCreate: readNonNegativeNumber(body.days_to_create, "days_to_create"),
-    safetyId: readOptionalPositiveInteger(body.safety_id, "safety_id"),
-    weight: readOptionalProductMeasurement(body, "weight"),
+    status: readOptionalString(body.status),
+    product_kind: readOptionalString(body.product_kind),
+    availability_mode: readOptionalString(body.availability_mode),
+    sell_price_cents: body.sell_price_cents,
+    base_price_cents:
+      body.base_price_cents !== undefined ? body.base_price_cents : body.sell_price_cents,
+    compare_at_price_cents:
+      body.compare_at_price_cents !== undefined ? body.compare_at_price_cents : null,
+    currency: readOptionalString(body.currency),
+    days_to_create: body.days_to_create,
+    lead_time_days_min:
+      body.lead_time_days_min !== undefined ? body.lead_time_days_min : body.days_to_create,
+    lead_time_days_max:
+      body.lead_time_days_max !== undefined ? body.lead_time_days_max : body.days_to_create,
+    safety_id: readOptionalPositiveInteger(body.safety_id, "safety_id"),
+    is_featured: readOptionalBoolean(body.is_featured, false),
+    is_visible: readOptionalBoolean(body.is_visible, true),
+    inventory_tracking_mode: readOptionalString(body.inventory_tracking_mode),
+    inventory_qty:
+      body.inventory_qty === undefined || body.inventory_qty === null || body.inventory_qty === ""
+        ? null
+        : readNonNegativeInteger(body.inventory_qty, "inventory_qty"),
+    weight:
+      body.weight_oz !== undefined ? readOptionalNonNegativeNumber(body.weight_oz, "weight_oz") : null,
+    weight_oz:
+      body.weight_oz !== undefined
+        ? readOptionalNonNegativeNumber(body.weight_oz, "weight_oz")
+        : (() => {
+            const legacyWeight = readOptionalProductMeasurement(body, "weight");
+            return legacyWeight === null ? null : Math.round(legacyWeight * 16 * 100) / 100;
+          })(),
     length: readOptionalProductMeasurement(body, "length"),
+    length_in:
+      body.length_in !== undefined
+        ? readOptionalNonNegativeNumber(body.length_in, "length_in")
+        : readOptionalProductMeasurement(body, "length"),
     width: readOptionalProductMeasurement(body, "width"),
-    height: readOptionalProductMeasurement(body, "height")
+    width_in:
+      body.width_in !== undefined
+        ? readOptionalNonNegativeNumber(body.width_in, "width_in")
+        : readOptionalProductMeasurement(body, "width"),
+    height: readOptionalProductMeasurement(body, "height"),
+    height_in:
+      body.height_in !== undefined
+        ? readOptionalNonNegativeNumber(body.height_in, "height_in")
+        : readOptionalProductMeasurement(body, "height"),
+    stripe_product_id: readOptionalString(body.stripe_product_id),
+    stripe_tax_code: readOptionalString(body.stripe_tax_code),
+    categories: readOptionalArray(body.categories, "categories"),
+    tags: readOptionalArray(body.tags, "tags"),
+    attributes: readOptionalArray(body.attributes, "attributes"),
+    options: readOptionalArray(body.options, "options"),
+    variants: readOptionalArray(body.variants, "variants")
   };
 }
 
@@ -176,19 +248,98 @@ function mapProductResponse(product) {
     return value === null || value === undefined ? null : Number(value);
   }
 
+  function mapAttribute(attribute) {
+    const dataType = attribute.data_type;
+    const value =
+      dataType === "enum"
+        ? attribute.enum_value_text || attribute.value_text || null
+        : dataType === "number"
+          ? mapOptionalNumber(attribute.value_number)
+          : dataType === "boolean"
+            ? typeof attribute.value_boolean === "boolean"
+              ? attribute.value_boolean
+              : attribute.value_boolean === null || attribute.value_boolean === undefined
+                ? null
+                : Boolean(attribute.value_boolean)
+            : attribute.value_text || null;
+
+    return {
+      ...attribute,
+      value
+    };
+  }
+
+  function mapProductImage(productImage) {
+    return {
+      id:
+        productImage.id === null || productImage.id === undefined
+          ? null
+          : String(productImage.id),
+      product_id: productImage.product_id,
+      path: productImage.path,
+      original_path: productImage.original_path || null,
+      thumbnail_path: productImage.thumbnail_path || null,
+      alt: productImage.alt || null,
+      sort_order:
+        productImage.sort_order === null || productImage.sort_order === undefined
+          ? null
+          : Number(productImage.sort_order)
+    };
+  }
+
   return {
     id: product.id,
+    slug: product.slug || null,
     title: product.title,
+    subtitle: product.subtitle || null,
     description: product.description,
     sell_price_cents: product.sell_price_cents,
+    base_price_cents: product.base_price_cents,
+    compare_at_price_cents:
+      product.compare_at_price_cents === null || product.compare_at_price_cents === undefined
+        ? null
+        : Number(product.compare_at_price_cents),
+    currency: product.currency || "USD",
+    status: product.status,
+    product_kind: product.product_kind,
+    availability_mode: product.availability_mode,
     days_to_create: Number(product.days_to_create),
+    lead_time_days_min:
+      product.lead_time_days_min === null || product.lead_time_days_min === undefined
+        ? null
+        : Number(product.lead_time_days_min),
+    lead_time_days_max:
+      product.lead_time_days_max === null || product.lead_time_days_max === undefined
+        ? null
+        : Number(product.lead_time_days_max),
     safety_id: product.safety_id === null || product.safety_id === undefined ? null : String(product.safety_id),
     safety_name: product.safety_name || null,
-    weight: mapOptionalNumber(product.weight),
-    length: mapOptionalNumber(product.length),
-    width: mapOptionalNumber(product.width),
-    height: mapOptionalNumber(product.height),
+    is_featured: product.is_featured === true,
+    is_visible: product.is_visible !== false,
+    inventory_tracking_mode: product.inventory_tracking_mode || "none",
+    inventory_qty:
+      product.inventory_qty === null || product.inventory_qty === undefined
+        ? null
+        : Number(product.inventory_qty),
+    weight: mapOptionalNumber(product.shipping_weight_lbs),
+    weight_oz: mapOptionalNumber(product.weight_oz),
+    length: mapOptionalNumber(product.shipping_length_in),
+    length_in: mapOptionalNumber(product.length_in),
+    width: mapOptionalNumber(product.shipping_width_in),
+    width_in: mapOptionalNumber(product.width_in),
+    height: mapOptionalNumber(product.shipping_height_in),
+    height_in: mapOptionalNumber(product.height_in),
+    stripe_product_id: product.stripe_product_id || null,
+    stripe_tax_code: product.stripe_tax_code || null,
     image_urls: Array.isArray(product.image_urls) ? product.image_urls : [],
+    product_images: Array.isArray(product.product_images)
+      ? product.product_images.map(mapProductImage)
+      : [],
+    categories: Array.isArray(product.categories) ? product.categories : [],
+    tags: Array.isArray(product.tags) ? product.tags : [],
+    attributes: Array.isArray(product.attributes) ? product.attributes.map(mapAttribute) : [],
+    options: Array.isArray(product.options) ? product.options : [],
+    variants: Array.isArray(product.variants) ? product.variants : [],
     created_at: product.created_at,
     updated_at: product.updated_at
   };
@@ -258,12 +409,19 @@ function createAdminProductsHandler({ getPool }) {
         .json({ product: mapProductResponse(product) });
     } catch (error) {
       const invalidSafetyReference = error && error.code === "23503";
+      const uniqueViolation = error && error.code === "23505";
       const statusCode = invalidSafetyReference
         ? 400
+        : uniqueViolation
+          ? 409
         : Number.isInteger(error.statusCode)
           ? error.statusCode
           : 500;
-      const message = invalidSafetyReference ? "Invalid safety_id" : error.message;
+      const message = invalidSafetyReference
+        ? "Invalid safety_id"
+        : uniqueViolation
+          ? error.message || "Unique constraint violation"
+          : error.message;
       console.error("adminProductsHandler error", {
         message,
         statusCode

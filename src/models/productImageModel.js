@@ -1,11 +1,35 @@
 "use strict";
 
+const schemaStateByPool = new WeakMap();
+
 function isProductImagesPrimaryKeyViolation(error) {
   return (
     error &&
     error.code === "23505" &&
     error.constraint === "product_images_pkey"
   );
+}
+
+async function ensureProductImageSchema(pool) {
+  const existingPromise = schemaStateByPool.get(pool);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const readyPromise = pool.query(`
+    ALTER TABLE product_images
+      ADD COLUMN IF NOT EXISTS original_path TEXT,
+      ADD COLUMN IF NOT EXISTS thumbnail_path TEXT
+  `);
+
+  schemaStateByPool.set(pool, readyPromise);
+
+  try {
+    await readyPromise;
+  } catch (error) {
+    schemaStateByPool.delete(pool);
+    throw error;
+  }
 }
 
 async function realignProductImagesIdSequence(pool) {
@@ -45,6 +69,7 @@ async function reserveSortOrder(client, productId, requestedSortOrder) {
 }
 
 async function createProductImage(pool, payload) {
+  await ensureProductImageSchema(pool);
   return createProductImageWithRetry(pool, payload, 0);
 }
 
@@ -59,7 +84,7 @@ async function createProductImageWithRetry(pool, payload, retryCount) {
 
     const existingResult = await client.query(
       `
-        SELECT id, product_id, path, alt, sort_order
+        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
         FROM product_images
         WHERE product_id = $1
           AND path = $2
@@ -84,11 +109,25 @@ async function createProductImageWithRetry(pool, payload, retryCount) {
 
     const insertResult = await client.query(
       `
-        INSERT INTO product_images (product_id, path, alt, sort_order)
-        VALUES ($1, $2, $3, $4)
-        RETURNING id, product_id, path, alt, sort_order
+        INSERT INTO product_images (
+          product_id,
+          path,
+          original_path,
+          thumbnail_path,
+          alt,
+          sort_order
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order
       `,
-      [payload.productId, payload.path, payload.alt, sortOrder]
+      [
+        payload.productId,
+        payload.path,
+        payload.originalPath,
+        payload.thumbnailPath,
+        payload.alt,
+        sortOrder
+      ]
     );
 
     await client.query("COMMIT");
@@ -111,11 +150,88 @@ async function createProductImageWithRetry(pool, payload, retryCount) {
   }
 }
 
+async function getProductImageById(pool, id) {
+  await ensureProductImageSchema(pool);
+
+  const result = await pool.query(
+    `
+      SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
+      FROM product_images
+      WHERE id = $1
+      LIMIT 1
+    `,
+    [id]
+  );
+
+  return result.rows[0] || null;
+}
+
 async function deleteProductImageById(pool, id) {
-  await pool.query("DELETE FROM product_images WHERE id = $1", [id]);
+  await ensureProductImageSchema(pool);
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const productImageResult = await client.query(
+      `
+        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
+        FROM product_images
+        WHERE id = $1
+      `,
+      [id]
+    );
+
+    if (productImageResult.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const productImage = productImageResult.rows[0];
+
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      productImage.product_id
+    ]);
+
+    const deleteResult = await client.query(
+      `
+        DELETE FROM product_images
+        WHERE id = $1
+        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order
+      `,
+      [id]
+    );
+
+    if (deleteResult.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const deletedProductImage = deleteResult.rows[0];
+    await client.query(
+      `
+        UPDATE product_images
+        SET sort_order = sort_order - 1
+        WHERE product_id = $1
+          AND sort_order > $2
+      `,
+      [deletedProductImage.product_id, deletedProductImage.sort_order]
+    );
+
+    await client.query("COMMIT");
+    return deletedProductImage;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = {
   createProductImage,
+  ensureProductImageSchema,
+  getProductImageById,
   deleteProductImageById
 };

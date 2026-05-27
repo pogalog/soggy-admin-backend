@@ -26,6 +26,26 @@ function isAdminProductsRequest(req) {
   );
 }
 
+function isAdminCategoriesRequest(req) {
+  const path = normalizePath(req);
+  return (
+    path === "/admin/categories" ||
+    path === "/admin/categories/" ||
+    path === "/api/admin/categories" ||
+    path === "/api/admin/categories/"
+  );
+}
+
+function isAdminAttributesRequest(req) {
+  const path = normalizePath(req);
+  return (
+    path === "/admin/attributes" ||
+    path === "/admin/attributes/" ||
+    path === "/api/admin/attributes" ||
+    path === "/api/admin/attributes/"
+  );
+}
+
 function isAdminProductSafetyRequest(req) {
   const path = normalizePath(req);
   return (
@@ -66,6 +86,16 @@ function isAdminMarketsRequest(req) {
   );
 }
 
+function isAdminWorkQueueRequest(req) {
+  const path = normalizePath(req);
+  return (
+    path === "/admin/work-queue" ||
+    path === "/admin/work-queue/" ||
+    path === "/api/admin/work-queue" ||
+    path === "/api/admin/work-queue/"
+  );
+}
+
 function isHealthRequest(req) {
   const path = normalizePath(req);
   return (
@@ -77,12 +107,15 @@ function isHealthRequest(req) {
 }
 
 function createApiHandler({
+  adminAttributesHandler,
+  adminCategoriesHandler,
   adminCommissionsHandler,
   adminMarketsHandler,
   adminOrdersHandler,
   adminProductSafetyHandler,
   adminProductImageHandler,
-  adminProductsHandler
+  adminProductsHandler,
+  adminWorkQueueHandler
 }) {
   return async function api(req, res) {
     try {
@@ -105,6 +138,14 @@ function createApiHandler({
         return adminProductImageHandler(req, res);
       }
 
+      if (isAdminCategoriesRequest(req)) {
+        return adminCategoriesHandler(req, res);
+      }
+
+      if (isAdminAttributesRequest(req)) {
+        return adminAttributesHandler(req, res);
+      }
+
       if (isAdminProductSafetyRequest(req)) {
         return adminProductSafetyHandler(req, res);
       }
@@ -125,9 +166,13 @@ function createApiHandler({
         return adminCommissionsHandler(req, res);
       }
 
+      if (isAdminWorkQueueRequest(req)) {
+        return adminWorkQueueHandler(req, res);
+      }
+
       return res.status(404).json({
         error:
-          "Route not found. Use /healthz, /admin/products, /admin/products/safety, /admin/products/image, /admin/orders, /admin/markets, or /admin/commissions"
+          "Route not found. Use /healthz, /admin/products, /admin/categories, /admin/attributes, /admin/products/safety, /admin/products/image, /admin/orders, /admin/markets, /admin/commissions, or /admin/work-queue"
       });
     } catch (error) {
       console.error("Unhandled API routing error", {

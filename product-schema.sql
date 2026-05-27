@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS product_images (
   id BIGSERIAL PRIMARY KEY,
   product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   path TEXT NOT NULL,
+  original_path TEXT,
+  thumbnail_path TEXT,
   alt TEXT,
   sort_order INTEGER NOT NULL CHECK (sort_order >= 0)
 );
