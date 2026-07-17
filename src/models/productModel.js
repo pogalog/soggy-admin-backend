@@ -372,7 +372,15 @@ function buildProductSelectClause() {
               'original_path', pi.original_path,
               'thumbnail_path', pi.thumbnail_path,
               'alt', pi.alt,
-              'sort_order', pi.sort_order
+              'sort_order', pi.sort_order,
+              'variant_ids', (
+                SELECT COALESCE(
+                  json_agg(piv.variant_id ORDER BY piv.variant_id),
+                  '[]'::json
+                )
+                FROM product_image_variants piv
+                WHERE piv.image_id = pi.id
+              )
             )
             ORDER BY pi.sort_order ASC, pi.id ASC
           ),
@@ -1380,6 +1388,30 @@ async function deleteProductById(pool, productId) {
   return result.rowCount > 0;
 }
 
+async function listProductTags(pool) {
+  await ensureProductSchema(pool);
+
+  const result = await pool.query(
+    `
+      SELECT
+        t.id,
+        t.slug,
+        t.name,
+        COUNT(DISTINCT pt.product_id) AS product_count
+      FROM tags t
+      LEFT JOIN product_tags pt
+        ON pt.tag_id = t.id
+      GROUP BY
+        t.id,
+        t.slug,
+        t.name
+      ORDER BY t.name ASC, t.slug ASC, t.id ASC
+    `
+  );
+
+  return result.rows;
+}
+
 async function listCategoryDefinitions(pool) {
   await ensureProductSchema(pool);
 
@@ -1864,6 +1896,7 @@ module.exports = {
   listProducts,
   upsertProduct,
   deleteProductById,
+  listProductTags,
   listCategoryDefinitions,
   upsertCategoryDefinition,
   deleteCategoryDefinition,

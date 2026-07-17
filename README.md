@@ -9,6 +9,7 @@ Node.js HTTP service for admin workflows on Cloud Run.
 - `POST /admin/commissions`
 - `DELETE /admin/commissions`
 - `GET /admin/products`
+- `GET /admin/products/tags`
 - `POST /admin/products`
 - `DELETE /admin/products`
 - `POST /admin/markets`
@@ -237,6 +238,25 @@ Filtered example:
 
 ```bash
 curl "http://localhost:8080/admin/products?productId=leggy_frog"
+```
+
+## `GET /admin/products/tags`
+
+Returns every reusable product tag from the `tags` table, including tags that are not currently attached to a returned product.
+
+Response (`200`):
+
+```json
+{
+  "tags": [
+    {
+      "id": "tag_lgbtq",
+      "slug": "lgbtq",
+      "name": "LGBTQ+",
+      "product_count": 4
+    }
+  ]
+}
 ```
 
 ## `POST /admin/products`

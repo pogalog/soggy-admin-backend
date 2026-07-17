@@ -16,11 +16,24 @@ async function ensureProductImageSchema(pool) {
     return existingPromise;
   }
 
-  const readyPromise = pool.query(`
-    ALTER TABLE product_images
-      ADD COLUMN IF NOT EXISTS original_path TEXT,
-      ADD COLUMN IF NOT EXISTS thumbnail_path TEXT
-  `);
+  const readyPromise = (async () => {
+    await pool.query(`
+      ALTER TABLE product_images
+        ADD COLUMN IF NOT EXISTS original_path TEXT,
+        ADD COLUMN IF NOT EXISTS thumbnail_path TEXT
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS product_image_variants (
+        image_id   bigint not null references product_images(id) on delete cascade,
+        variant_id text   not null references product_variants(id) on delete cascade,
+        primary key (image_id, variant_id)
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_product_image_variants_variant_id
+        ON product_image_variants(variant_id)
+    `);
+  })();
 
   schemaStateByPool.set(pool, readyPromise);
 
@@ -229,9 +242,41 @@ async function deleteProductImageById(pool, id) {
   }
 }
 
+async function getImageVariantIds(pool, imageId) {
+  await ensureProductImageSchema(pool);
+  const result = await pool.query(
+    `SELECT variant_id FROM product_image_variants WHERE image_id = $1 ORDER BY variant_id`,
+    [imageId]
+  );
+  return result.rows.map((row) => row.variant_id);
+}
+
+async function setImageVariantIds(pool, imageId, variantIds) {
+  await ensureProductImageSchema(pool);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM product_image_variants WHERE image_id = $1`, [imageId]);
+    for (const variantId of variantIds) {
+      await client.query(
+        `INSERT INTO product_image_variants (image_id, variant_id) VALUES ($1, $2)`,
+        [imageId, variantId]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   createProductImage,
   ensureProductImageSchema,
   getProductImageById,
-  deleteProductImageById
+  deleteProductImageById,
+  getImageVariantIds,
+  setImageVariantIds
 };
