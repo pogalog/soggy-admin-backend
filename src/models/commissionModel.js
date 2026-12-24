@@ -22,6 +22,11 @@ function buildCommissionSelectClause() {
       time_cost,
       ship_date,
       total_cost,
+      shipping_profile,
+      (SELECT o.id FROM order_items oi JOIN orders o ON o.id = oi.order_id
+        WHERE oi.product_id = commissions.id AND oi.product_kind = 'commission_final'
+        ORDER BY (o.status NOT IN ('pending_payment', 'checkout_cancelled', 'canceled')) DESC,
+          o.created_at DESC LIMIT 1) AS final_order_id,
       requires_commit,
       created_at,
       updated_at
@@ -99,6 +104,24 @@ async function updateCommissionById(pool, commission) {
   const values = [commission.id];
   let parameterIndex = 2;
 
+  const currentResult = await pool.query("SELECT status, shipping_profile FROM commissions WHERE id = $1", [commission.id]);
+  const current = currentResult.rows[0];
+  if (!current) return null;
+  if (commission.expectedStatus && commission.expectedStatus !== current.status) {
+    throw Object.assign(new Error("This commission changed since you opened it. Refresh before saving."), { statusCode: 409 });
+  }
+  if (commission.hasStatus && commission.status !== current.status && ["shipped", "payment_received"].includes(commission.status)) {
+    throw Object.assign(new Error("Payment and shipping statuses are updated by checkout and Orders. Open the linked order to enter shipment details."), { statusCode: 409 });
+  }
+  if (commission.hasStatus && commission.status === "ready_to_ship" && !(commission.hasShippingProfile ? commission.shippingProfile : current.shipping_profile)) {
+    throw Object.assign(new Error("Enter package weight and dimensions before marking this commission ready to ship."), { statusCode: 422 });
+  }
+  if (commission.hasShippingProfile) {
+    assignments.push(`shipping_profile = $${parameterIndex}::jsonb`);
+    values.push(commission.shippingProfile);
+    parameterIndex += 1;
+  }
+
   if (commission.hasTimeCost) {
     assignments.push(`time_cost = $${parameterIndex}`);
     values.push(commission.timeCost);
@@ -136,12 +159,13 @@ async function updateCommissionById(pool, commission) {
   }
 
   assignments.push("updated_at = NOW()");
+  const expectedStatusIndex = values.push(current.status);
 
   const result = await pool.query(
     `
       UPDATE commissions
       SET ${assignments.join(", ")}
-      WHERE id = $1
+      WHERE id = $1 AND status = $${expectedStatusIndex}
       RETURNING
         id,
         submission_key,
@@ -162,6 +186,7 @@ async function updateCommissionById(pool, commission) {
         time_cost,
         ship_date,
         total_cost,
+        shipping_profile,
         requires_commit,
         created_at,
         updated_at
@@ -170,7 +195,7 @@ async function updateCommissionById(pool, commission) {
   );
 
   if (result.rowCount === 0) {
-    return null;
+    throw Object.assign(new Error("This commission changed while saving. Refresh before trying again."), { statusCode: 409 });
   }
 
   return result.rows[0];

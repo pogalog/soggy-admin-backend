@@ -1,12 +1,16 @@
 "use strict";
 
+const { env } = require("../config/env");
+
 const schemaStateByPool = new WeakMap();
 
 async function ensureSiteContentSchema(pool) {
   const existingPromise = schemaStateByPool.get(pool);
   if (existingPromise) return existingPromise;
 
-  const readyPromise = (async () => {
+  const readyPromise = env.dbIamAuth
+    ? Promise.resolve()
+    : (async () => {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS site_content (
         slug       text primary key,

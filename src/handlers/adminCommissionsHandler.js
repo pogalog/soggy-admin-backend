@@ -184,6 +184,7 @@ function normalizeUpdateCommissionRequest(body) {
   }
 
   const hasTimeCost = Object.prototype.hasOwnProperty.call(body, "time_cost");
+  const hasShippingProfile = Object.prototype.hasOwnProperty.call(body, "shipping_profile");
   const hasShipDate = Object.prototype.hasOwnProperty.call(body, "ship_date");
   const hasTotalCost = Object.prototype.hasOwnProperty.call(body, "total_cost");
   const hasCommitmentDepositAmount = Object.prototype.hasOwnProperty.call(
@@ -197,7 +198,7 @@ function normalizeUpdateCommissionRequest(body) {
   );
 
   if (
-    !hasTimeCost &&
+    !hasShippingProfile && !hasTimeCost &&
     !hasShipDate &&
     !hasTotalCost &&
     !hasCommitmentDepositAmount &&
@@ -212,6 +213,9 @@ function normalizeUpdateCommissionRequest(body) {
 
   return {
     id: readRequiredString(body.id, "id"),
+    expectedStatus: typeof body.expected_status === "string" ? body.expected_status : null,
+    hasShippingProfile,
+    shippingProfile: hasShippingProfile ? normalizeShippingProfile(body.shipping_profile) : undefined,
     hasTimeCost,
     hasShipDate,
     hasTotalCost,
@@ -243,6 +247,16 @@ function normalizeUpdateCommissionRequest(body) {
 function methodNotAllowed(res) {
   res.set("Allow", "GET, POST, DELETE");
   return res.status(405).json({ error: "Method not allowed" });
+}
+
+function normalizeShippingProfile(value) {
+  if (value === null) return null;
+  const weightLbs = Number(value?.weightLbs);
+  const dimensionsIn = { length: Number(value?.dimensionsIn?.length), width: Number(value?.dimensionsIn?.width), height: Number(value?.dimensionsIn?.height) };
+  if (![weightLbs, ...Object.values(dimensionsIn)].every((number) => Number.isFinite(number) && number > 0)) {
+    throw withStatusError("Package weight and all dimensions must be positive numbers.", 400);
+  }
+  return { weightLbs, dimensionsIn };
 }
 
 function toIsoString(value) {
@@ -296,6 +310,8 @@ function mapCommissionResponse(commission) {
     time_cost: commission.time_cost,
     ship_date: toDateOnlyString(commission.ship_date),
     total_cost: commission.total_cost,
+    shipping_profile: commission.shipping_profile || null,
+    final_order_id: commission.final_order_id || null,
     requires_commit: commission.requires_commit,
     created_at: toIsoString(commission.created_at),
     updated_at: toIsoString(commission.updated_at)
@@ -366,5 +382,6 @@ function createAdminCommissionsHandler({ getPool }) {
 }
 
 module.exports = {
-  createAdminCommissionsHandler
+  createAdminCommissionsHandler,
+  normalizeShippingProfile
 };

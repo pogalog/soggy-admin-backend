@@ -40,6 +40,8 @@ const env = {
   dbUser: process.env.DB_USER,
   dbPassword: process.env.DB_PASS,
   dbName: process.env.DB_NAME,
+  dbIamAuth: readBoolean(process.env.DB_IAM_AUTH, false),
+  dbIamUser: process.env.DB_IAM_USER,
   dbHost: process.env.DB_HOST,
   dbPort: readInt(process.env.DB_PORT, 5432),
   dbSsl: readBoolean(process.env.DB_SSL, false),
@@ -51,6 +53,14 @@ const env = {
     process.env.DB_CONNECTION_TIMEOUT_MS,
     10000
   ),
+  integrationsBaseUrl:
+    process.env.INTEGRATIONS_BASE_URL ||
+    "https://soggy-integrations-19199890157.us-east1.run.app",
+  integrationsInternalSecret: process.env.INTEGRATIONS_INTERNAL_SECRET,
+  integrationsTimeoutMs: readPositiveInt(
+    process.env.INTEGRATIONS_TIMEOUT_MS,
+    15000
+  ),
   productsPublicBucket: process.env.PRODUCTS_PUBLIC_BUCKET || "soggy-products",
   productsPrivateBucket: process.env.PRODUCTS_PRIVATE_BUCKET || "soggy-privates",
   productsThumbnailBucket:
@@ -59,6 +69,14 @@ const env = {
     process.env.PRODUCT_IMAGE_MAX_UPLOAD_BYTES,
     15 * 1024 * 1024
   ),
+  digitalAssetsBucket:
+    process.env.DIGITAL_ASSETS_BUCKET || "soggy-digital-products",
+  digitalAssetMaxUploadBytes: readPositiveInt(
+    process.env.DIGITAL_ASSET_MAX_UPLOAD_BYTES,
+    50 * 1024 * 1024
+  ),
+  storefrontBaseUrl:
+    process.env.STOREFRONT_BASE_URL || "https://www.soggystitches.com",
   watermarkSvgPath:
     process.env.PRODUCT_WATERMARK_SVG_PATH ||
     path.resolve(process.cwd(), "watermark.svg")

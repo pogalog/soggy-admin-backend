@@ -7,10 +7,15 @@ const { productImageParams } = require("../config/productImageParams");
 const {
   createProductImage,
   getProductImageById,
-  deleteProductImageById
+  deleteProductImageById,
+  updateProductImageSourceDimensions
 } = require("../models/productImageModel");
 const { parseMultipartForm, withStatusError } = require("../lib/multipart");
 const { processProductImage } = require("../lib/imageProcessing");
+const {
+  deriveLegacyThumbnailPath,
+  deriveOriginalPathCandidates
+} = require("../lib/productImageObjectPaths");
 const {
   deleteObject,
   uploadBuffer,
@@ -197,6 +202,18 @@ function mapProductImageResponse(productImage) {
     path: productImage.path,
     original_path: productImage.original_path || null,
     thumbnail_path: productImage.thumbnail_path || null,
+    source_width:
+      productImage.source_width === null || productImage.source_width === undefined
+        ? null
+        : Number(productImage.source_width),
+    source_height:
+      productImage.source_height === null || productImage.source_height === undefined
+        ? null
+        : Number(productImage.source_height),
+    framing: productImage.framing || {},
+    renditions: productImage.renditions || {},
+    framing_revision: Number(productImage.framing_revision || 0),
+    framing_updated_at: productImage.framing_updated_at || null,
     alt: productImage.alt || null,
     sort_order:
       productImage.sort_order === null || productImage.sort_order === undefined
@@ -205,76 +222,13 @@ function mapProductImageResponse(productImage) {
   };
 }
 
-function parseWatermarkedObjectPath(objectPath) {
-  const normalizedPath = String(objectPath || "").trim().replace(/^\/+/, "");
-  if (!normalizedPath) {
-    return null;
-  }
-
-  const slashIndex = normalizedPath.lastIndexOf("/");
-  const folderPrefix =
-    slashIndex >= 0 ? normalizedPath.slice(0, slashIndex + 1) : "";
-  const fileName =
-    slashIndex >= 0 ? normalizedPath.slice(slashIndex + 1) : normalizedPath;
-  const match = fileName.match(/^(.*)-watermarked\.([a-z0-9]+)$/i);
-
-  if (!match) {
-    return null;
-  }
-
-  return {
-    stemPath: `${folderPrefix}${match[1]}`,
-    processedExt: String(match[2] || "").toLowerCase()
-  };
-}
-
-function deriveLegacyThumbnailPath(productImage) {
-  if (productImage.thumbnail_path) {
-    return productImage.thumbnail_path;
-  }
-
-  const parsed = parseWatermarkedObjectPath(productImage.path);
-  if (!parsed) {
-    return null;
-  }
-
-  return `${parsed.stemPath}-thumbnail.${parsed.processedExt}`;
-}
-
-function deriveLegacyOriginalPathCandidates(productImage) {
-  if (productImage.original_path) {
-    return [productImage.original_path];
-  }
-
-  const parsed = parseWatermarkedObjectPath(productImage.path);
-  if (!parsed) {
-    return [];
-  }
-
-  const extensionCandidates = Array.from(
-    new Set([
-      parsed.processedExt,
-      "jpg",
-      "jpeg",
-      "png",
-      "webp",
-      "avif",
-      "gif",
-      "bmp",
-      "tif",
-      "tiff",
-      "heic",
-      "heif",
-      "svg"
-    ].filter(Boolean))
-  );
-
-  return extensionCandidates.map(
-    (extension) => `${parsed.stemPath}.${extension}`
-  );
-}
-
 async function deleteProductImageObjects(productImage) {
+  const renditionPaths =
+    productImage.renditions && typeof productImage.renditions === "object"
+      ? Object.values(productImage.renditions).filter(
+          (objectPath) => typeof objectPath === "string" && objectPath.trim()
+        )
+      : [];
   const targets = [
     {
       bucketName: env.productsPublicBucket,
@@ -284,7 +238,11 @@ async function deleteProductImageObjects(productImage) {
       bucketName: env.productsThumbnailBucket,
       objectPath: deriveLegacyThumbnailPath(productImage)
     },
-    ...deriveLegacyOriginalPathCandidates(productImage).map((objectPath) => ({
+    ...renditionPaths.map((objectPath) => ({
+      bucketName: env.productsPublicBucket,
+      objectPath
+    })),
+    ...deriveOriginalPathCandidates(productImage).map((objectPath) => ({
       bucketName: env.productsPrivateBucket,
       objectPath
     }))
@@ -470,6 +428,12 @@ function createAdminProductImageHandler({ getPool }) {
         })
       ]);
 
+      const productImageWithDimensions =
+        (await updateProductImageSourceDimensions(getPool(), createdProductImageId, {
+          width: processed.sourceWidth,
+          height: processed.sourceHeight
+        })) || productImageRecord.row;
+
       const responseBody = buildResponseBody({
         productId,
         sourceWidth: processed.sourceWidth,
@@ -500,7 +464,7 @@ function createAdminProductImageHandler({ getPool }) {
           )
         },
         productImage: {
-          ...mapProductImageResponse(productImageRecord.row),
+          ...mapProductImageResponse(productImageWithDimensions),
           inserted: productImageRecord.inserted
         }
       });
@@ -558,5 +522,6 @@ function createAdminProductImageHandler({ getPool }) {
 }
 
 module.exports = {
-  createAdminProductImageHandler
+  createAdminProductImageHandler,
+  getWatermarkSvgBuffer
 };

@@ -5,6 +5,7 @@ Node.js HTTP service for admin workflows on Cloud Run.
 ## Routes
 
 - `GET /healthz`
+- `GET /admin/dashboard`
 - `GET /admin/commissions`
 - `POST /admin/commissions`
 - `DELETE /admin/commissions`
@@ -16,6 +17,28 @@ Node.js HTTP service for admin workflows on Cloud Run.
 - `GET /admin/work-queue`
 - `POST /admin/work-queue`
 - `POST /admin/products/image`
+- `GET /admin/products/image-framing`
+- `POST /admin/products/image-framing`
+- `GET|POST|DELETE /admin/digital-assets`
+- `GET|POST /admin/digital-access`
+
+## Digital product administration
+
+Run `soggy-backend/sql-util/digital-assets-migration.sql` against the shared
+database first. Save a new digital product as a draft, upload at least one
+static, unencrypted PDF from its **Digital files** tab, and then publish it.
+The backend prevents an active digital product from losing its final active
+PDF.
+
+`DIGITAL_ASSETS_BUCKET` must name a private bucket. The admin runtime service
+account needs object read/write access to it. `DIGITAL_ASSET_MAX_UPLOAD_BYTES`
+defaults to 50 MiB, and `STOREFRONT_BASE_URL` defaults to
+`https://www.soggystitches.com`.
+
+The order workspace shows personalized-file state and supports count resets,
+30-day extensions, and replacement links. The dedicated Digital Access tool
+adds limit changes, revocation, customer/order search, and the append-only
+access history.
 
 ## `GET /healthz`
 
@@ -33,6 +56,22 @@ Example response:
   "service": "soggy-admin-backend"
 }
 ```
+
+## `GET /admin/dashboard`
+
+Returns the compact summary used by the admin home page: paid revenue, recent orders,
+the open commission pipeline, work-queue attention counts, and maker capacity for one
+week.
+
+Optional query params:
+
+- `today`: local admin date in `YYYY-MM-DD` format
+- `sales_days`: inclusive revenue window from 1 to 366 days (defaults to 30)
+- `week_start`: first calendar date to display in `YYYY-MM-DD` format (defaults to the current Sunday)
+
+Revenue includes every captured-payment lifecycle status (`paid`, `scheduled`,
+`in_production`, `ready_to_ship`, and `shipped`). Commission revenue is reported
+separately when one of those orders contains a commission product id.
 
 ## `/admin/work-queue`
 
@@ -57,7 +96,33 @@ POST actions:
 - `delete_day_override`
 - `update_work_item`
 
-When `update_work_item` marks the final active work item for an order as `completed`, the backend rolls the order to `status = 'created'`.
+Work-item changes roll the parent order through `scheduled`, `in_production`, and
+`ready_to_ship`. Completed or canceled orders are never rolled backward.
+
+## Order fulfillment
+
+Run `soggy-backend/sql-util/order-fulfillment-migration.sql` against the shared
+Postgres database before deploying this version. It adds the fulfillment fields
+and expands the order status constraint.
+
+`POST /admin/orders` accepts a `mark_shipped` action for orders in
+`ready_to_ship` (or the legacy `created`) status:
+
+```json
+{
+  "action": "mark_shipped",
+  "id": "order-id",
+  "carrier": "USPS",
+  "tracking_number": "9400...",
+  "tracking_url": "https://optional-custom-tracking-url.example",
+  "without_tracking": false,
+  "notes": "Optional internal note"
+}
+```
+
+For Market Pickup, Local Delivery, or another untracked fulfillment method,
+send `without_tracking: true`; `tracking_number` and `tracking_url` may then be
+omitted.
 
 ## `GET /admin/commissions`
 
@@ -408,7 +473,7 @@ Accepts `multipart/form-data` and uploads:
 
 1. Original image to private bucket
 2. Watermarked image to public bucket
-3. Thumbnail image (non-watermarked) to thumbnail bucket
+3. Initial thumbnail image to thumbnail bucket
 
 Form fields:
 
@@ -439,6 +504,39 @@ Object naming convention:
   - `<originalBase>-YYYYMMDD-HHMMSSmmm.<ext>`
   - `<originalBase>-YYYYMMDD-HHMMSSmmm-watermarked.<ext>`
   - `<originalBase>-YYYYMMDD-HHMMSSmmm-thumbnail.<ext>`
+
+## `/admin/products/image-framing`
+
+Authenticated framing workflow for existing product images.
+
+- `GET ?image_id=:id` returns a browser-safe preview generated from the private original.
+- `GET ?asset=watermark` returns the watermark used by the editor preview.
+- `POST` validates normalized crop coordinates, generates 4:5, square, and 16:9
+  renditions from the private original, applies the watermark after each crop, and
+  atomically advances `framing_revision` after the versioned GCS uploads succeed.
+
+Example POST body:
+
+```json
+{
+  "image_id": 42,
+  "expected_revision": 0,
+  "framing": {
+    "version": 1,
+    "focal_point": { "x": 0.5, "y": 0.4 },
+    "crops": {
+      "portrait_4_5": { "x": 0.2, "y": 0, "width": 0.6, "height": 1 },
+      "square_1_1": { "x": 0.125, "y": 0, "width": 0.75, "height": 1 },
+      "landscape_16_9": { "x": 0, "y": 0.125, "width": 1, "height": 0.75 }
+    }
+  }
+}
+```
+
+For legacy rows without `original_path`, the handler derives the matching private
+object from a `*-watermarked.<ext>` public path, tries supported source extensions,
+and backfills the recovered path. Images without a matching private original return
+`422`; the public watermarked asset is never used as the crop source.
 
 ## `DELETE /admin/products/image`
 
@@ -490,12 +588,21 @@ Required deploy env vars:
 
 - either `INSTANCE_CONNECTION_NAME` or `DB_HOST`
 
-By default, `deploy.sh` now reads these from Secret Manager when you do not pass them directly:
+Production deploys use Cloud SQL IAM database authentication by default. The
+runtime identity defaults to
+`soggy-admin-backend@PROJECT_ID.iam.gserviceaccount.com`; it needs Cloud SQL
+Client, Cloud SQL Instance User, and database privileges for its IAM database
+user. The app uses the Cloud SQL Node.js Connector over private IP and does
+not receive `DB_USER` or `DB_PASS`.
 
-- `DB_USER` from secret `DB_USER`
-- `DB_PASS` from secret `DB_PASS`
-- `DB_NAME` from secret `DB_NAME`
-- `INSTANCE_CONNECTION_NAME` from secret `INSTANCE_CONNECTION_NAME`
+The deploy reads `INSTANCE_CONNECTION_NAME` from Secret Manager to configure
+the service, and injects only `DB_NAME` and `INTEGRATIONS_INTERNAL_SECRET` as
+runtime secrets.
+
+Use `DB_IAM_AUTH=false` only for a deliberate password-authentication rollback.
+In that mode, `DB_USER` and `DB_PASS` are again mapped from Secret Manager.
+Apply schema migrations through a controlled database migration step before an
+IAM deploy; the IAM runtime intentionally does not perform schema DDL.
 
 Optional overrides:
 
@@ -508,6 +615,12 @@ Optional overrides:
 - `DB_PASS_SECRET_VERSION` default: `latest`
 - `DB_NAME_SECRET_VERSION` default: `latest`
 - `INSTANCE_CONNECTION_NAME_SECRET_VERSION` default: `latest`
+- `DB_IAM_AUTH` default: `true`
+- `DB_IAM_USER` default: `soggy-admin-backend@PROJECT_ID.iam`
+- `RUNTIME_SERVICE_ACCOUNT` default:
+  `soggy-admin-backend@PROJECT_ID.iam.gserviceaccount.com`
+- `NO_TRAFFIC=true` and `TRAFFIC_TAG=iam-canary` for a tagged zero-traffic
+  canary revision
 
 The Cloud Run runtime service account must have access to any secrets injected into the service environment.
 
@@ -521,8 +634,6 @@ INVOKER_SERVICE_ACCOUNT=bruno-invoker@soggy-stitches.iam.gserviceaccount.com \
 If your secret names differ from the defaults:
 
 ```bash
-DB_USER_SECRET_NAME=prod-db-user \
-DB_PASS_SECRET_NAME=prod-db-pass \
 DB_NAME_SECRET_NAME=prod-db-name \
 INSTANCE_CONNECTION_NAME_SECRET_NAME=prod-instance-connection-name \
 ./deploy.sh

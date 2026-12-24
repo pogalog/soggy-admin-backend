@@ -1,5 +1,7 @@
 "use strict";
 
+const { env } = require("../config/env");
+
 const schemaStateByPool = new WeakMap();
 
 function isProductImagesPrimaryKeyViolation(error) {
@@ -16,11 +18,19 @@ async function ensureProductImageSchema(pool) {
     return existingPromise;
   }
 
-  const readyPromise = (async () => {
+  const readyPromise = env.dbIamAuth
+    ? Promise.resolve()
+    : (async () => {
     await pool.query(`
       ALTER TABLE product_images
         ADD COLUMN IF NOT EXISTS original_path TEXT,
-        ADD COLUMN IF NOT EXISTS thumbnail_path TEXT
+        ADD COLUMN IF NOT EXISTS thumbnail_path TEXT,
+        ADD COLUMN IF NOT EXISTS source_width INTEGER,
+        ADD COLUMN IF NOT EXISTS source_height INTEGER,
+        ADD COLUMN IF NOT EXISTS framing JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS renditions JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS framing_revision INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS framing_updated_at TIMESTAMPTZ
     `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS product_image_variants (
@@ -97,7 +107,8 @@ async function createProductImageWithRetry(pool, payload, retryCount) {
 
     const existingResult = await client.query(
       `
-        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
+        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+          source_width, source_height, framing, renditions, framing_revision, framing_updated_at
         FROM product_images
         WHERE product_id = $1
           AND path = $2
@@ -131,7 +142,8 @@ async function createProductImageWithRetry(pool, payload, retryCount) {
           sort_order
         )
         VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order
+        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+          source_width, source_height, framing, renditions, framing_revision, framing_updated_at
       `,
       [
         payload.productId,
@@ -168,7 +180,8 @@ async function getProductImageById(pool, id) {
 
   const result = await pool.query(
     `
-      SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
+      SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+        source_width, source_height, framing, renditions, framing_revision, framing_updated_at
       FROM product_images
       WHERE id = $1
       LIMIT 1
@@ -189,7 +202,8 @@ async function deleteProductImageById(pool, id) {
 
     const productImageResult = await client.query(
       `
-        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order
+        SELECT id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+          source_width, source_height, framing, renditions, framing_revision, framing_updated_at
         FROM product_images
         WHERE id = $1
       `,
@@ -211,7 +225,8 @@ async function deleteProductImageById(pool, id) {
       `
         DELETE FROM product_images
         WHERE id = $1
-        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order
+        RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+          source_width, source_height, framing, renditions, framing_revision, framing_updated_at
       `,
       [id]
     );
@@ -272,11 +287,78 @@ async function setImageVariantIds(pool, imageId, variantIds) {
   }
 }
 
+async function updateProductImageSourceDimensions(pool, imageId, { width, height }) {
+  await ensureProductImageSchema(pool);
+  const result = await pool.query(
+    `
+      UPDATE product_images
+      SET source_width = $2, source_height = $3
+      WHERE id = $1
+      RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+        source_width, source_height, framing, renditions, framing_revision, framing_updated_at
+    `,
+    [imageId, width, height]
+  );
+  return result.rows[0] || null;
+}
+
+async function backfillProductImageOriginalPath(pool, imageId, originalPath) {
+  await ensureProductImageSchema(pool);
+  const result = await pool.query(
+    `
+      UPDATE product_images
+      SET original_path = $2
+      WHERE id = $1
+        AND original_path IS NULL
+      RETURNING original_path
+    `,
+    [imageId, originalPath]
+  );
+  return result.rows[0]?.original_path || null;
+}
+
+async function updateProductImageFraming(
+  pool,
+  { imageId, expectedRevision, framing, renditions, thumbnailPath, sourceWidth, sourceHeight }
+) {
+  await ensureProductImageSchema(pool);
+  const result = await pool.query(
+    `
+      UPDATE product_images
+      SET
+        framing = $3::jsonb,
+        renditions = $4::jsonb,
+        thumbnail_path = $5,
+        source_width = $6,
+        source_height = $7,
+        framing_revision = framing_revision + 1,
+        framing_updated_at = NOW()
+      WHERE id = $1
+        AND framing_revision = $2
+      RETURNING id, product_id, path, original_path, thumbnail_path, alt, sort_order,
+        source_width, source_height, framing, renditions, framing_revision, framing_updated_at
+    `,
+    [
+      imageId,
+      expectedRevision,
+      JSON.stringify(framing),
+      JSON.stringify(renditions),
+      thumbnailPath,
+      sourceWidth,
+      sourceHeight
+    ]
+  );
+  return result.rows[0] || null;
+}
+
 module.exports = {
   createProductImage,
   ensureProductImageSchema,
   getProductImageById,
   deleteProductImageById,
   getImageVariantIds,
-  setImageVariantIds
+  setImageVariantIds,
+  backfillProductImageOriginalPath,
+  updateProductImageFraming,
+  updateProductImageSourceDimensions
 };

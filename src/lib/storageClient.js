@@ -32,6 +32,20 @@ async function uploadBuffer({
   });
 }
 
+async function downloadBuffer({ bucketName, objectPath }) {
+  const bucket = getStorageClient().bucket(bucketName);
+  const file = bucket.file(objectPath);
+  const [[buffer], [metadata]] = await Promise.all([
+    file.download(),
+    file.getMetadata()
+  ]);
+
+  return {
+    buffer,
+    contentType: metadata.contentType || "application/octet-stream"
+  };
+}
+
 async function deleteObject({ bucketName, objectPath, ignoreNotFound = true }) {
   const bucket = getStorageClient().bucket(bucketName);
   const file = bucket.file(objectPath);
@@ -68,6 +82,7 @@ function toPublicUrl(bucketName, objectPath) {
 
 module.exports = {
   deleteObject,
+  downloadBuffer,
   uploadBuffer,
   toPublicUrl
 };

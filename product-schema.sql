@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS product_images (
   path TEXT NOT NULL,
   original_path TEXT,
   thumbnail_path TEXT,
+  source_width INTEGER,
+  source_height INTEGER,
+  framing JSONB NOT NULL DEFAULT '{}'::jsonb,
+  renditions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  framing_revision INTEGER NOT NULL DEFAULT 0,
+  framing_updated_at TIMESTAMPTZ,
   alt TEXT,
   sort_order INTEGER NOT NULL CHECK (sort_order >= 0)
 );
