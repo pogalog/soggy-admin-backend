@@ -1,5 +1,7 @@
 "use strict";
 
+const { env } = require("../config/env");
+
 const schemaStateByPool = new WeakMap();
 
 const SAFETY_DISPLAY_TYPES = ["embedded", "cart_add"];
@@ -10,7 +12,9 @@ async function ensureSafetySchema(pool) {
     return existingPromise;
   }
 
-  const readyPromise = (async () => {
+  const readyPromise = env.dbIamAuth
+    ? Promise.resolve()
+    : (async () => {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS safety (
         id BIGSERIAL PRIMARY KEY,

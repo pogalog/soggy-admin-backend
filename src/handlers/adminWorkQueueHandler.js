@@ -337,7 +337,10 @@ function normalizePostRequest(body) {
 
     return {
       action,
-      id: readRequiredString(body.id, "id"),
+      workItemId: readRequiredString(
+        body.work_item_id ?? body.workItemId ?? body.id,
+        "work_item_id"
+      ),
       status: hasStatus ? readRequiredStatus(body.status) : undefined,
       notes: hasNotes
         ? readOptionalNullableString(body.notes ?? body.note, "notes")
@@ -440,10 +443,12 @@ function createAdminWorkQueueHandler({ getPool }) {
           false
         );
         const status = readStatus(query.status);
+        const orderId = readOptionalString(query.order_id ?? query.orderId);
         const queue = await listQueueItems(pool, {
           creatorId,
           status,
-          includeCompleted
+          includeCompleted,
+          orderId
         });
         return res.status(200).json({
           queue: queue.map(mapQueueItem),
@@ -509,5 +514,6 @@ function createAdminWorkQueueHandler({ getPool }) {
 }
 
 module.exports = {
-  createAdminWorkQueueHandler
+  createAdminWorkQueueHandler,
+  normalizePostRequest
 };

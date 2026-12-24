@@ -279,11 +279,34 @@ function mapProductResponse(product) {
       path: productImage.path,
       original_path: productImage.original_path || null,
       thumbnail_path: productImage.thumbnail_path || null,
+      source_width:
+        productImage.source_width === null || productImage.source_width === undefined
+          ? null
+          : Number(productImage.source_width),
+      source_height:
+        productImage.source_height === null || productImage.source_height === undefined
+          ? null
+          : Number(productImage.source_height),
+      framing:
+        productImage.framing && typeof productImage.framing === "object"
+          ? productImage.framing
+          : {},
+      renditions:
+        productImage.renditions && typeof productImage.renditions === "object"
+          ? productImage.renditions
+          : {},
+      framing_revision: Number(productImage.framing_revision || 0),
+      framing_updated_at: productImage.framing_updated_at || null,
       alt: productImage.alt || null,
       sort_order:
         productImage.sort_order === null || productImage.sort_order === undefined
           ? null
-          : Number(productImage.sort_order)
+          : Number(productImage.sort_order),
+      variant_ids: Array.isArray(productImage.variant_ids)
+        ? productImage.variant_ids.filter(
+            (variantId) => typeof variantId === "string" && variantId.trim()
+          )
+        : []
     };
   }
 

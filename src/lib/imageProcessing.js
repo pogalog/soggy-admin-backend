@@ -175,6 +175,95 @@ async function processProductImage({
   };
 }
 
+function normalizedCropToPixels(crop, dimensions) {
+  const left = Math.max(0, Math.min(dimensions.width - 1, Math.round(crop.x * dimensions.width)));
+  const top = Math.max(0, Math.min(dimensions.height - 1, Math.round(crop.y * dimensions.height)));
+  const width = Math.max(
+    1,
+    Math.min(dimensions.width - left, Math.round(crop.width * dimensions.width))
+  );
+  const height = Math.max(
+    1,
+    Math.min(dimensions.height - top, Math.round(crop.height * dimensions.height))
+  );
+
+  return { left, top, width, height };
+}
+
+async function buildFramedRendition({
+  imageBuffer,
+  sourceMimeType,
+  preferredOutputExtension,
+  crop,
+  targetWidth,
+  targetHeight,
+  watermarkSvg,
+  watermarkConfig
+}) {
+  const { normalizedBuffer, metadata } = await normalizeImage(imageBuffer);
+  const output = pickOutputFormat(
+    metadata.format,
+    sourceMimeType,
+    preferredOutputExtension
+  );
+  const extraction = normalizedCropToPixels(crop, {
+    width: metadata.width,
+    height: metadata.height
+  });
+  const croppedBuffer = await sharp(normalizedBuffer)
+    .extract(extraction)
+    .resize({
+      width: targetWidth,
+      height: targetHeight,
+      fit: "fill",
+      withoutEnlargement: true
+    })
+    .toBuffer();
+  const croppedMetadata = await sharp(croppedBuffer).metadata();
+  const width = croppedMetadata.width || extraction.width;
+  const height = croppedMetadata.height || extraction.height;
+  const watermarkedBuffer = await buildWatermarkedImage(
+    croppedBuffer,
+    { width, height },
+    watermarkSvg,
+    watermarkConfig,
+    output.format
+  );
+
+  return {
+    buffer: watermarkedBuffer,
+    format: output.format,
+    contentType: output.contentType,
+    extension: output.extension,
+    sourceWidth: metadata.width,
+    sourceHeight: metadata.height,
+    width,
+    height
+  };
+}
+
+async function buildSquareThumbnail(sourceBuffer, outputFormat, width = 640) {
+  const pipeline = sharp(sourceBuffer).resize({
+    width,
+    height: width,
+    fit: "cover",
+    withoutEnlargement: true
+  });
+  return encodeWithFormat(pipeline, outputFormat);
+}
+
+async function buildEditorPreview(imageBuffer) {
+  return sharp(imageBuffer)
+    .rotate()
+    .resize({ width: 1800, height: 1800, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 90 })
+    .toBuffer();
+}
+
 module.exports = {
+  buildEditorPreview,
+  buildFramedRendition,
+  buildSquareThumbnail,
+  pickOutputFormat,
   processProductImage
 };

@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { env } = require("../config/env");
 const { ensureSafetySchema } = require("./safetyModel");
 const { ensureProductImageSchema } = require("./productImageModel");
 
@@ -11,16 +12,19 @@ const PRODUCT_KIND_OPTIONS = new Set([
   "one_of_a_kind",
   "repeatable",
   "made_to_order",
-  "commission_template"
+  "commission_template",
+  "digital"
 ]);
 const AVAILABILITY_MODE_OPTIONS = new Set([
   "ready_to_ship",
   "made_to_order",
   "preorder",
-  "market_only"
+  "market_only",
+  "instant_download"
 ]);
 const INVENTORY_TRACKING_MODE_OPTIONS = new Set(["none", "per_product", "per_variant"]);
 const ATTRIBUTE_DATA_TYPE_OPTIONS = new Set(["text", "number", "boolean", "enum"]);
+const PRODUCT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function withStatusError(message, statusCode) {
   const error = new Error(message);
@@ -163,13 +167,15 @@ async function ensureProductSchema(pool) {
     await ensureSafetySchema(pool);
     await ensureProductImageSchema(pool);
 
-    await pool.query(`
-      ALTER TABLE products
-        ADD COLUMN IF NOT EXISTS shipping_weight_lbs NUMERIC(8,2) CHECK (shipping_weight_lbs > 0),
-        ADD COLUMN IF NOT EXISTS shipping_length_in NUMERIC(8,2) CHECK (shipping_length_in > 0),
-        ADD COLUMN IF NOT EXISTS shipping_width_in NUMERIC(8,2) CHECK (shipping_width_in > 0),
-        ADD COLUMN IF NOT EXISTS shipping_height_in NUMERIC(8,2) CHECK (shipping_height_in > 0)
-    `);
+    if (!env.dbIamAuth) {
+      await pool.query(`
+        ALTER TABLE products
+          ADD COLUMN IF NOT EXISTS shipping_weight_lbs NUMERIC(8,2) CHECK (shipping_weight_lbs > 0),
+          ADD COLUMN IF NOT EXISTS shipping_length_in NUMERIC(8,2) CHECK (shipping_length_in > 0),
+          ADD COLUMN IF NOT EXISTS shipping_width_in NUMERIC(8,2) CHECK (shipping_width_in > 0),
+          ADD COLUMN IF NOT EXISTS shipping_height_in NUMERIC(8,2) CHECK (shipping_height_in > 0)
+      `);
+    }
 
     const [columnResult, tableResult] = await Promise.all([
       pool.query(
@@ -371,8 +377,22 @@ function buildProductSelectClause() {
               'path', pi.path,
               'original_path', pi.original_path,
               'thumbnail_path', pi.thumbnail_path,
+              'source_width', pi.source_width,
+              'source_height', pi.source_height,
+              'framing', pi.framing,
+              'renditions', pi.renditions,
+              'framing_revision', pi.framing_revision,
+              'framing_updated_at', pi.framing_updated_at,
               'alt', pi.alt,
-              'sort_order', pi.sort_order
+              'sort_order', pi.sort_order,
+              'variant_ids', (
+                SELECT COALESCE(
+                  json_agg(piv.variant_id ORDER BY piv.variant_id),
+                  '[]'::json
+                )
+                FROM product_image_variants piv
+                WHERE piv.image_id = pi.id
+              )
             )
             ORDER BY pi.sort_order ASC, pi.id ASC
           ),
@@ -600,6 +620,13 @@ function normalizeProductInput(input) {
     (toNumberOrNull(input.lead_time_days_max) ?? toNumberOrNull(input.days_to_create) ?? 0) > 0;
   const availabilityMode = explicitAvailabilityMode || (inferredHasLeadTime ? "made_to_order" : "ready_to_ship");
 
+  if (!PRODUCT_SLUG_PATTERN.test(slug)) {
+    throw withStatusError(
+      "slug may only use lowercase letters, numbers, and single hyphens between words",
+      400
+    );
+  }
+
   if (!PRODUCT_STATUS_OPTIONS.has(status)) {
     throw withStatusError("status is invalid", 400);
   }
@@ -608,6 +635,9 @@ function normalizeProductInput(input) {
   }
   if (!AVAILABILITY_MODE_OPTIONS.has(availabilityMode)) {
     throw withStatusError("availability_mode is invalid", 400);
+  }
+  if (productKind === "digital" && availabilityMode !== "instant_download") {
+    throw withStatusError("Digital products must use instant_download availability", 400);
   }
 
   const basePriceCents =
@@ -642,11 +672,28 @@ function normalizeProductInput(input) {
   if (leadTimeMin < 0 || leadTimeMax < 0 || leadTimeMin > leadTimeMax) {
     throw withStatusError("lead_time_days_min and lead_time_days_max are invalid", 400);
   }
+  if (productKind === "digital" && (leadTimeMin !== 0 || leadTimeMax !== 0)) {
+    throw withStatusError("Digital products cannot have production lead time", 400);
+  }
 
   const weightOz = normalizeProductMeasurement(input.weight_oz);
   const lengthIn = normalizeProductMeasurement(input.length_in ?? input.length);
   const widthIn = normalizeProductMeasurement(input.width_in ?? input.width);
   const heightIn = normalizeProductMeasurement(input.height_in ?? input.height);
+  if (
+    productKind === "digital" &&
+    (inventoryTrackingMode !== "none" ||
+      inventoryQty !== null ||
+      weightOz !== null ||
+      lengthIn !== null ||
+      widthIn !== null ||
+      heightIn !== null)
+  ) {
+    throw withStatusError(
+      "Digital products cannot use inventory tracking or shipping measurements",
+      400
+    );
+  }
 
   const currency = trimString(input.currency) || "USD";
   const safetyId = toIntegerOrNull(input.safety_id);
@@ -1233,6 +1280,25 @@ async function upsertProduct(pool, rawProduct) {
   try {
     await client.query("BEGIN");
 
+    if (product.productKind === "digital" && product.status === "active") {
+      const assetResult = await client.query(
+        `
+          SELECT 1
+          FROM product_digital_assets
+          WHERE product_id = $1
+            AND status = 'active'
+          LIMIT 1
+        `,
+        [product.id]
+      );
+      if (assetResult.rowCount === 0) {
+        throw withStatusError(
+          "Upload at least one active PDF before publishing a digital product",
+          409
+        );
+      }
+    }
+
     const shippingWeightLbs =
       product.weightOz === null ? null : Math.round((product.weightOz / 16) * 10000) / 10000;
 
@@ -1378,6 +1444,30 @@ async function deleteProductById(pool, productId) {
   );
 
   return result.rowCount > 0;
+}
+
+async function listProductTags(pool) {
+  await ensureProductSchema(pool);
+
+  const result = await pool.query(
+    `
+      SELECT
+        t.id,
+        t.slug,
+        t.name,
+        COUNT(DISTINCT pt.product_id) AS product_count
+      FROM tags t
+      LEFT JOIN product_tags pt
+        ON pt.tag_id = t.id
+      GROUP BY
+        t.id,
+        t.slug,
+        t.name
+      ORDER BY t.name ASC, t.slug ASC, t.id ASC
+    `
+  );
+
+  return result.rows;
 }
 
 async function listCategoryDefinitions(pool) {
@@ -1864,6 +1954,7 @@ module.exports = {
   listProducts,
   upsertProduct,
   deleteProductById,
+  listProductTags,
   listCategoryDefinitions,
   upsertCategoryDefinition,
   deleteCategoryDefinition,

@@ -6,6 +6,13 @@ const {
 } = require("./src/handlers/adminCommissionsHandler");
 const { createAdminAttributesHandler } = require("./src/handlers/adminAttributesHandler");
 const { createAdminCategoriesHandler } = require("./src/handlers/adminCategoriesHandler");
+const { createAdminDashboardHandler } = require("./src/handlers/adminDashboardHandler");
+const {
+  createAdminDigitalAssetsHandler
+} = require("./src/handlers/adminDigitalAssetsHandler");
+const {
+  createAdminDigitalAccessHandler
+} = require("./src/handlers/adminDigitalAccessHandler");
 const { createAdminOrdersHandler } = require("./src/handlers/adminOrdersHandler");
 const {
   createAdminWorkQueueHandler
@@ -17,28 +24,54 @@ const { createAdminProductsHandler } = require("./src/handlers/adminProductsHand
 const {
   createAdminProductImageHandler
 } = require("./src/handlers/adminProductImageHandler");
+const {
+  createAdminProductImageFramingHandler
+} = require("./src/handlers/adminProductImageFramingHandler");
+const {
+  createAdminProductImageVariantsHandler
+} = require("./src/handlers/adminProductImageVariantsHandler");
+const {
+  createAdminProductTagsHandler
+} = require("./src/handlers/adminProductTagsHandler");
 const { createAdminMarketsHandler } = require("./src/handlers/adminMarketsHandler");
+const { createAdminSiteContentHandler } = require("./src/handlers/adminSiteContentHandler");
 const { getPool } = require("./src/db/pool");
+const { createAdminCommissionMediaHandler } = require("./src/handlers/adminCommissionMediaHandler");
 
 const adminCommissionsHandler = createAdminCommissionsHandler({ getPool });
 const adminAttributesHandler = createAdminAttributesHandler({ getPool });
 const adminCategoriesHandler = createAdminCategoriesHandler({ getPool });
+const adminDashboardHandler = createAdminDashboardHandler({ getPool });
+const adminDigitalAssetsHandler = createAdminDigitalAssetsHandler({ getPool });
+const adminDigitalAccessHandler = createAdminDigitalAccessHandler({ getPool });
 const adminMarketsHandler = createAdminMarketsHandler({ getPool });
+const adminSiteContentHandler = createAdminSiteContentHandler({ getPool });
 const adminOrdersHandler = createAdminOrdersHandler({ getPool });
 const adminWorkQueueHandler = createAdminWorkQueueHandler({ getPool });
 const adminProductSafetyHandler = createAdminProductSafetyHandler({ getPool });
 const adminProductsHandler = createAdminProductsHandler({ getPool });
 const adminProductImageHandler = createAdminProductImageHandler({ getPool });
+const adminProductImageFramingHandler = createAdminProductImageFramingHandler({ getPool });
+const adminProductImageVariantsHandler = createAdminProductImageVariantsHandler({ getPool });
+const adminProductTagsHandler = createAdminProductTagsHandler({ getPool });
 const api = createApiHandler({
+  adminCommissionMediaHandler: createAdminCommissionMediaHandler({ getPool }),
   adminAttributesHandler,
   adminCategoriesHandler,
+  adminDashboardHandler,
+  adminDigitalAssetsHandler,
+  adminDigitalAccessHandler,
   adminCommissionsHandler,
   adminMarketsHandler,
   adminOrdersHandler,
   adminProductSafetyHandler,
   adminProductsHandler,
   adminProductImageHandler,
-  adminWorkQueueHandler
+  adminProductImageFramingHandler,
+  adminProductImageVariantsHandler,
+  adminProductTagsHandler,
+  adminWorkQueueHandler,
+  adminSiteContentHandler
 });
 
 module.exports = {

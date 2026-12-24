@@ -497,7 +497,7 @@ async function listCalendarDays(pool, { creatorId, startDate, endDate }) {
 
 async function listQueueItems(
   pool,
-  { creatorId, status, includeCompleted = false, workItemId = null }
+  { creatorId, status, includeCompleted = false, workItemId = null, orderId = null }
 ) {
   const values = [];
   let parameterIndex = 1;
@@ -512,6 +512,12 @@ async function listQueueItems(
   if (workItemId) {
     conditions.push(`work_items.id = $${parameterIndex}`);
     values.push(workItemId);
+    parameterIndex += 1;
+  }
+
+  if (orderId) {
+    conditions.push(`work_items.order_id = $${parameterIndex}`);
+    values.push(orderId);
     parameterIndex += 1;
   }
 
@@ -671,7 +677,9 @@ async function rollUpOrderWorkStatus(client, orderId) {
     `
       SELECT
         COUNT(*) FILTER (WHERE status <> 'canceled')::integer AS active_count,
-        COUNT(*) FILTER (WHERE status = 'completed')::integer AS completed_count
+        COUNT(*) FILTER (WHERE status = 'completed')::integer AS completed_count,
+        COUNT(*) FILTER (WHERE status = 'scheduled')::integer AS scheduled_count,
+        COUNT(*) FILTER (WHERE status = 'in_progress')::integer AS in_progress_count
       FROM public.order_work_items
       WHERE order_id = $1
     `,
@@ -681,21 +689,30 @@ async function rollUpOrderWorkStatus(client, orderId) {
   const counts = countsResult.rows[0] || {};
   const activeCount = Number(counts.active_count || 0);
   const completedCount = Number(counts.completed_count || 0);
-  const allActiveItemsCompleted = activeCount > 0 && activeCount === completedCount;
+  const nextStatus = deriveOrderStatusFromWorkCounts({
+    activeCount,
+    completedCount,
+    scheduledCount: Number(counts.scheduled_count || 0),
+    inProgressCount: Number(counts.in_progress_count || 0)
+  });
 
-  if (allActiveItemsCompleted) {
+  if (nextStatus === "ready_to_ship") {
     await client.query(
       `
         UPDATE public.orders
         SET
-          status = 'created',
+          status = 'ready_to_ship',
           work_completed_at = COALESCE(work_completed_at, NOW()),
           updated_at = NOW()
         WHERE id = $1
-          AND status IN ('paid', 'created')
+          AND status IN ('paid', 'scheduled', 'in_production', 'ready_to_ship', 'created')
       `,
       [orderId]
     );
+    return;
+  }
+
+  if (!nextStatus) {
     return;
   }
 
@@ -703,14 +720,39 @@ async function rollUpOrderWorkStatus(client, orderId) {
     `
       UPDATE public.orders
       SET
-        status = 'paid',
+        status = $2,
         work_completed_at = NULL,
         updated_at = NOW()
       WHERE id = $1
-        AND status = 'created'
+        AND status IN ('paid', 'scheduled', 'in_production', 'ready_to_ship', 'created')
     `,
-    [orderId]
+    [orderId, nextStatus]
   );
+}
+
+function deriveOrderStatusFromWorkCounts({
+  activeCount,
+  completedCount,
+  scheduledCount,
+  inProgressCount
+}) {
+  if (activeCount <= 0) {
+    return null;
+  }
+
+  if (completedCount === activeCount) {
+    return "ready_to_ship";
+  }
+
+  if (inProgressCount > 0 || completedCount > 0) {
+    return "in_production";
+  }
+
+  if (scheduledCount === activeCount) {
+    return "scheduled";
+  }
+
+  return "paid";
 }
 
 function mapCreator(row) {
@@ -863,6 +905,7 @@ function mapQueueItem(row) {
 module.exports = {
   WORK_ITEM_STATUS_OPTIONS,
   deleteWorkdayOverride,
+  deriveOrderStatusFromWorkCounts,
   getWorkQueueSettings,
   listCalendarDays,
   listCreators,
