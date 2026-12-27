@@ -1,11 +1,15 @@
 "use strict";
 
 const { env } = require("../config/env");
+const { loadDeliveryPhoto } = require("./deliveryPhoto");
 
-async function syncOrderFulfillment(orderId) {
+// Takes the order row so every path (complete, retry, repaired email) includes the photo.
+async function syncOrderFulfillment(order, { loadPhoto = loadDeliveryPhoto } = {}) {
   if (!env.integrationsInternalSecret) {
     throw new Error("INTEGRATIONS_INTERNAL_SECRET is not configured");
   }
+
+  const photo = order.delivery_photo_path ? await loadPhoto(order.delivery_photo_path) : null;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), env.integrationsTimeoutMs);
@@ -19,7 +23,10 @@ async function syncOrderFulfillment(orderId) {
           Accept: "application/json",
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ order_id: orderId }),
+        body: JSON.stringify({
+          order_id: order.id,
+          ...(photo ? { delivery_photo_base64: photo.toString("base64") } : {})
+        }),
         signal: controller.signal
       }
     );

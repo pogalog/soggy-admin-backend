@@ -39,6 +39,7 @@ function buildOrderSelectClause() {
       o.tracking_number,
       o.tracking_url,
       o.fulfillment_notes,
+      o.delivery_photo_path,
       o.shipped_at,
       o.carrier_status_type,
       o.carrier_status_code,

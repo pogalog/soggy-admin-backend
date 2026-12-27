@@ -38,6 +38,13 @@ const { createAdminSiteContentHandler } = require("./src/handlers/adminSiteConte
 const { getPool } = require("./src/db/pool");
 const { createAdminCommissionMediaHandler } = require("./src/handlers/adminCommissionMediaHandler");
 
+const {
+  createAdminLocalDeliveryHandler
+} = require("./src/handlers/adminLocalDeliveryHandler");
+const {
+  createAdminDeliveryPhotoHandler
+} = require("./src/handlers/adminDeliveryPhotoHandler");
+
 const adminCommissionsHandler = createAdminCommissionsHandler({ getPool });
 const adminAttributesHandler = createAdminAttributesHandler({ getPool });
 const adminCategoriesHandler = createAdminCategoriesHandler({ getPool });
@@ -56,6 +63,8 @@ const adminProductImageVariantsHandler = createAdminProductImageVariantsHandler(
 const adminProductTagsHandler = createAdminProductTagsHandler({ getPool });
 const api = createApiHandler({
   adminCommissionMediaHandler: createAdminCommissionMediaHandler({ getPool }),
+  adminLocalDeliveryHandler: createAdminLocalDeliveryHandler({ getPool }),
+  adminDeliveryPhotoHandler: createAdminDeliveryPhotoHandler({ getPool }),
   adminAttributesHandler,
   adminCategoriesHandler,
   adminDashboardHandler,

@@ -178,6 +178,8 @@ function isHealthRequest(req) {
 
 function createApiHandler({
   adminCommissionMediaHandler,
+  adminLocalDeliveryHandler,
+  adminDeliveryPhotoHandler,
   adminAttributesHandler,
   adminCategoriesHandler,
   adminDashboardHandler,
@@ -256,6 +258,20 @@ function createApiHandler({
         return adminProductsHandler(req, res);
       }
 
+      if (
+        adminDeliveryPhotoHandler &&
+        /^\/(api\/)?admin\/orders\/delivery-photo\/?$/.test(normalizePath(req))
+      ) {
+        return adminDeliveryPhotoHandler(req, res);
+      }
+
+      if (
+        adminLocalDeliveryHandler &&
+        /^\/(api\/)?admin\/local-delivery\/?$/.test(normalizePath(req))
+      ) {
+        return adminLocalDeliveryHandler(req, res);
+      }
+
       if (isAdminOrdersRequest(req)) {
         return adminOrdersHandler(req, res);
       }
@@ -282,7 +298,7 @@ function createApiHandler({
 
       return res.status(404).json({
         error:
-          "Route not found. Use /healthz, /admin/dashboard, /admin/products, /admin/digital-assets, /admin/digital-access, /admin/products/tags, /admin/categories, /admin/attributes, /admin/products/safety, /admin/products/image, /admin/products/image-framing, /admin/orders, /admin/markets, /admin/commissions, or /admin/work-queue"
+          "Route not found. Use /healthz, /admin/dashboard, /admin/products, /admin/digital-assets, /admin/digital-access, /admin/products/tags, /admin/categories, /admin/attributes, /admin/products/safety, /admin/products/image, /admin/products/image-framing, /admin/orders, /admin/orders/delivery-photo, /admin/local-delivery, /admin/markets, /admin/commissions, or /admin/work-queue"
       });
     } catch (error) {
       console.error("Unhandled API routing error", {

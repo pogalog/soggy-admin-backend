@@ -124,6 +124,22 @@ For Market Pickup, Local Delivery, or another untracked fulfillment method,
 send `without_tracking: true`; `tracking_number` and `tracking_url` may then be
 omitted.
 
+## Local delivery
+
+Run `soggy-backend/sql-util/local-delivery-migration.sql` against the shared
+Postgres database before deploying this version; order queries read the new
+`orders.delivery_photo_path` column.
+
+- `GET|POST /admin/local-delivery` reads or saves `enabled`,
+  `max_distance_miles`, and `flat_rate_cents`.
+- `GET|POST|DELETE /admin/orders/delivery-photo?order_id=...` manages the
+  optional proof-of-delivery photo (multipart field `image`). It can only be
+  changed before the order is delivered. Photos are resized, stripped of
+  metadata, and kept under `delivery-photos/` in `PRODUCTS_PRIVATE_BUCKET`.
+
+Completing the order with `mark_shipped` and `without_tracking: true` sends the
+delivered email with the photo embedded.
+
 ## `GET /admin/commissions`
 
 Returns commission rows from Postgres. If no query params are provided, all rows are returned.
