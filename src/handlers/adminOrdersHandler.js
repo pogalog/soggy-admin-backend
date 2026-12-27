@@ -405,6 +405,7 @@ function mapOrderResponse(order) {
     tracking_number: order.tracking_number || null,
     tracking_url: order.tracking_url || null,
     fulfillment_notes: order.fulfillment_notes || null,
+    has_delivery_photo: Boolean(order.delivery_photo_path),
     shipped_at: toIsoString(order.shipped_at),
     carrier_status_type: order.carrier_status_type || null,
     carrier_status_code: order.carrier_status_code || null,
@@ -529,7 +530,7 @@ function createAdminOrdersHandler({ getPool }) {
 
         let integration;
         try {
-          integration = await syncOrderFulfillment(request.id);
+          integration = await syncOrderFulfillment(result.order);
         } catch (error) {
           integration = {
             status: "failed",
@@ -563,7 +564,7 @@ function createAdminOrdersHandler({ getPool }) {
 
         let integration;
         try {
-          integration = await syncOrderFulfillment(request.id);
+          integration = await syncOrderFulfillment(result.order);
         } catch (error) {
           integration = {
             status: "failed",
@@ -581,7 +582,7 @@ function createAdminOrdersHandler({ getPool }) {
       if (request.action === "retry_fulfillment_integrations") {
         const order = await getOrderById(pool, request.id);
         if (!order) return res.status(404).json({ error: "Order not found" });
-        const integration = await syncOrderFulfillment(request.id);
+        const integration = await syncOrderFulfillment(order);
         return res.status(200).json({
           changed: false,
           message: "Fulfillment integrations retried.",
@@ -600,7 +601,7 @@ function createAdminOrdersHandler({ getPool }) {
         let integration = null;
         if (["shipped", "delivered"].includes(result.order.status)) {
           try {
-            integration = await syncOrderFulfillment(request.id);
+            integration = await syncOrderFulfillment(result.order);
           } catch (error) {
             integration = {
               status: "failed",
